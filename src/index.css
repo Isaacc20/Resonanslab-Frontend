@@ -1,0 +1,121 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ==========================================================================
+   RESONANS DESIGN SYSTEM TOKENS
+   Two themes, one design. Default is Light.
+   ========================================================================== */
+
+:root {
+  /* Core palette */
+  --res-black: #0F001A;
+  --res-offwhite: #EFEFEF;
+  --res-white: #FFFFFF;
+  --res-yellow: #E8CD00;
+  --res-magenta: #9C0075;
+  --magenta-soft: #D94FB5;
+
+  /* Purple scale */
+  --res-purple-950: #0F001A;
+  --res-purple-900: #1D0033;
+  --res-purple-800: #2C004D;
+  --res-purple-700: #3B0066;
+  --res-purple-600: #4B0082;
+  --res-purple-500: #6000A6;
+  --res-purple-400: #7D00D9;
+  --res-purple-300: #9300FF;
+
+  /* Semantic roles — Light theme */
+  --surface-base: #EFEFEF;
+  --surface-alt: #FFFFFF;
+  --surface-card: #FFFFFF;
+  --surface-card-alt: #EFEFEF;
+  --surface-panel: #4B0082;
+  --text-primary: #0F001A;
+  --text-secondary: #2C004D;
+  --text-muted: #4A355C;
+  --eyebrow-color: #4B0082;
+  --magenta-text: #9C0075;
+  --link-color: #9C0075;
+
+  /* Font stack: Gotham takes precedence once font files are placed, Montserrat fallback */
+  --font-resonans: "Gotham", "Montserrat", system-ui, -apple-system, sans-serif;
+}
+
+.dark {
+  /* Semantic roles — Dark theme */
+  --surface-base: #0F001A;
+  --surface-alt: #1D0033;
+  --surface-card: #1D0033;
+  --surface-card-alt: #2C004D;
+  --surface-panel: #4B0082;
+  --text-primary: #EFEFEF;
+  --text-secondary: #DCD0E8;
+  --text-muted: #C2B0D4;
+  --eyebrow-color: #E8CD00;
+  --magenta-text: #D94FB5;
+  --link-color: #EFEFEF;
+}
+
+html {
+  font-family: var(--font-resonans);
+  font-weight: 400;
+  background-color: var(--surface-base);
+  color: var(--text-primary);
+  overflow-x: clip;
+  scroll-behavior: smooth;
+}
+
+body {
+  font-family: var(--font-resonans);
+  font-weight: 400;
+  background-color: var(--surface-base);
+  color: var(--text-primary);
+  overflow-x: clip;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  line-height: 1.65;
+}
+
+/* Thick 4px strikethrough for original Help Desk price */
+.strike-thick {
+  text-decoration: line-through;
+  text-decoration-thickness: 4px;
+  text-decoration-color: currentColor;
+}
+
+/* Balanced display headings matching Resonans bold (700) wordmark */
+.display-heading {
+  font-weight: 700;
+  text-wrap: balance;
+  letter-spacing: -0.01em;
+  line-height: 1.14;
+}
+
+/* Unified 4px accessible focus ring */
+.res-focus {
+  outline: none;
+}
+
+.res-focus:focus-visible {
+  outline: 4px solid #E8CD00;
+  outline-offset: 3px;
+}
+
+/* Solid card soft shadow (light & dark themes) */
+.card-shadow {
+  box-shadow: 0 12px 32px -10px rgba(15, 0, 26, 0.1), 0 2px 6px -2px rgba(15, 0, 26, 0.05);
+}
+
+.dark .card-shadow {
+  box-shadow: 0 16px 36px -10px rgba(0, 0, 0, 0.5), 0 2px 8px -2px rgba(0, 0, 0, 0.3);
+}
+
+/* Hide scrollbars on horizontal strip while keeping touch/wheel scroll */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

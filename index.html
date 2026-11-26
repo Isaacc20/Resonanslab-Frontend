@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en" suppressHydrationWarning>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Resonans — Resonans Research Lab</title>
+    <meta
+      name="description"
+      content="Turn your final year project into a paper, a product or a career move. Guidance for final-year students across Nigeria."
+    />
+    <meta property="og:title" content="Resonans — Resonans Research Lab" />
+    <meta
+      property="og:description"
+      content="Turn your final year project into a paper, a product or a career move. Guidance for final-year students across Nigeria."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" type="image/png" href="/images/mark-purple.png" />
+
+    <!-- Montserrat weights 400, 500, 600, 700 with latin-ext for ₦; Gotham takes precedence when local font files are added -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+
+    <!-- Default to light mode every time unless the visitor explicitly chose dark -->
+    <script>
+      (function () {
+        try {
+          var stored = localStorage.getItem('resonans-theme');
+          if (stored === 'dark') {
+            document.documentElement.classList.add('dark');
+          } else {
+            document.documentElement.classList.remove('dark');
+          }
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
