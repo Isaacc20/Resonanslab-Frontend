@@ -1,16 +1,20 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 // import { Link } from 'react-router-dom';
 // import { PRIVACY_PAGE } from '../config/links';
+import { REFERRAL_TARGET } from '../config/site';
 import {
   buildPersonalReferralLink,
   clearPersonalLink,
-  generateReferralCode,
+  extractReferralProgressKey,
+  fetchReferralProgress,
+  generateUniqueReferralCode,
   getSavedPersonalLink,
   // isPlaceholder,
   isReferralConfigReady,
   savePersonalLink,
   submitReferrerDetails,
   track,
+  type ReferralProgress,
   type SavedReferralLink,
 } from '../lib/track';
 
@@ -46,18 +50,72 @@ export function ReferralModalProvider({ children }: { children: React.ReactNode 
   const [configError, setConfigError] = useState<string | null>(null);
 
   const [copied, setCopied] = useState(false);
+  const [isCreatingLink, setIsCreatingLink] = useState(false);
+  const isCreatingLinkRef = useRef(false);
   const copyTimerRef = useRef<number | null>(null);
   const firstInputRef = useRef<HTMLInputElement | null>(null);
 
-  const openReferralModal = useCallback((page = 'unknown') => {
-    setSourcePage(page);
-    setSavedLink(getSavedPersonalLink());
-    setErrors({});
-    setConfigError(null);
-    setCopied(false);
-    setIsOpen(true);
-    track('refer_link_request_click', page);
+  type ProgressStatus = 'idle' | 'loading' | 'found' | 'not_found' | 'error';
+  const [progressStatus, setProgressStatus] = useState<ProgressStatus>('idle');
+  const [progressData, setProgressData] = useState<ReferralProgress | null>(null);
+  const [lookupCode, setLookupCode] = useState('');
+  const [checkedCode, setCheckedCode] = useState('');
+  const [lookupInputError, setLookupInputError] = useState<string | null>(null);
+  const progressReqIdRef = useRef(0);
+
+  const loadProgress = useCallback(async (rawCode: string) => {
+    const key = extractReferralProgressKey(rawCode);
+    if (!key) {
+      setLookupInputError('Please enter your referral code.');
+      return;
+    }
+
+    const reqId = ++progressReqIdRef.current;
+    setLookupInputError(null);
+    setCheckedCode(rawCode.trim());
+    setProgressStatus('loading');
+
+    try {
+      const result = await fetchReferralProgress(rawCode);
+      if (progressReqIdRef.current !== reqId) return;
+
+      if (result) {
+        setProgressData(result);
+        setProgressStatus('found');
+      } else {
+        setProgressData(null);
+        setProgressStatus('not_found');
+      }
+    } catch {
+      if (progressReqIdRef.current !== reqId) return;
+      setProgressData(null);
+      setProgressStatus('error');
+    }
   }, []);
+
+  const openReferralModal = useCallback(
+    (page = 'unknown') => {
+      progressReqIdRef.current += 1;
+      const existing = getSavedPersonalLink();
+      setSourcePage(page);
+      setSavedLink(existing);
+      setErrors({});
+      setConfigError(null);
+      setCopied(false);
+      setLookupCode('');
+      setCheckedCode('');
+      setLookupInputError(null);
+      setProgressData(null);
+      setProgressStatus('idle');
+      setIsOpen(true);
+      track('refer_link_request_click', page);
+
+      if (existing) {
+        void loadProgress(existing.code);
+      }
+    },
+    [loadProgress]
+  );
 
   const closeModal = useCallback(() => {
     setIsOpen(false);
@@ -96,8 +154,20 @@ export function ReferralModalProvider({ children }: { children: React.ReactNode 
     };
   }, [isOpen, closeModal, savedLink]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isCreatingLinkRef.current) {
+      return;
+    }
+
+    const existing = getSavedPersonalLink();
+    if (existing) {
+      setConfigError(null);
+      setSavedLink(existing);
+      void loadProgress(existing.code);
+      return;
+    }
+
     const nextErrors: FormErrors = {};
 
     const cleanFirstAlnum = firstName
@@ -133,30 +203,40 @@ export function ReferralModalProvider({ children }: { children: React.ReactNode 
       return;
     }
 
-    const code = generateReferralCode(firstName);
-    const link = buildPersonalReferralLink(code);
-    if (link.includes('[') || link.includes(']')) {
-      setConfigError("This isn't ready yet. Please try again soon.");
-      return;
+    isCreatingLinkRef.current = true;
+    setIsCreatingLink(true);
+
+    try {
+      const code = await generateUniqueReferralCode(firstName, 5);
+      const link = buildPersonalReferralLink(code);
+      if (link.includes('[') || link.includes(']')) {
+        setConfigError("This isn't ready yet. Please try again soon.");
+        return;
+      }
+
+      const record: SavedReferralLink = { code, link };
+
+      savePersonalLink(record);
+      submitReferrerDetails({
+        firstName,
+        lastName,
+        phone,
+        code,
+        link,
+      });
+      track('refer_link_request_click', `${sourcePage}:submit`);
+
+      setConfigError(null);
+      setSavedLink(record);
+      void loadProgress(record.code);
+    } finally {
+      isCreatingLinkRef.current = false;
+      setIsCreatingLink(false);
     }
-
-    const record: SavedReferralLink = { code, link };
-
-    savePersonalLink(record);
-    submitReferrerDetails({
-      firstName,
-      lastName,
-      phone,
-      code,
-      link,
-    });
-    track('refer_link_request_click', `${sourcePage}:submit`);
-
-    setConfigError(null);
-    setSavedLink(record);
   };
 
   const handleResetLink = () => {
+    progressReqIdRef.current += 1;
     clearPersonalLink();
     setSavedLink(null);
     setFirstName('');
@@ -166,6 +246,16 @@ export function ReferralModalProvider({ children }: { children: React.ReactNode 
     setErrors({});
     setConfigError(null);
     setCopied(false);
+    setLookupCode('');
+    setCheckedCode('');
+    setLookupInputError(null);
+    setProgressData(null);
+    setProgressStatus('idle');
+  };
+
+  const handleLookupSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void loadProgress(lookupCode);
   };
 
   const handleCopy = async () => {
@@ -339,6 +429,69 @@ export function ReferralModalProvider({ children }: { children: React.ReactNode 
                     Not you? Make a new link
                   </button>
                 </div>
+
+                <div className="rounded-[16px] bg-[var(--surface-base)] dark:bg-[#2C004D] p-5 space-y-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <h3 className="text-base font-semibold text-[var(--text-primary)]">
+                      Your referral progress
+                    </h3>
+                    <button
+                      type="button"
+                      disabled={progressStatus === 'loading'}
+                      onClick={() => void loadProgress(savedLink.code)}
+                      className="res-focus rounded-[8px] bg-[#FFFFFF] dark:bg-[#1D0033] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] card-shadow hover:opacity-85 disabled:opacity-60 cursor-pointer"
+                    >
+                      {progressStatus === 'loading' ? 'Checking...' : 'Refresh'}
+                    </button>
+                  </div>
+
+                  {progressStatus === 'loading' && !progressData && (
+                    <p className="text-sm font-normal text-[var(--text-muted)]">
+                      Checking your progress...
+                    </p>
+                  )}
+
+                  {progressStatus === 'error' && (
+                    <p className="text-sm font-normal text-[#9C0075] dark:text-[#D94FB5]">
+                      We couldn&apos;t load your progress. Try again in a moment.
+                    </p>
+                  )}
+
+                  {progressStatus === 'not_found' && (
+                    <p className="text-sm font-normal leading-relaxed text-[var(--text-muted)]">
+                      We can&apos;t see your link yet. New links can take up to 10 minutes to show.
+                    </p>
+                  )}
+
+                  {progressStatus === 'found' && progressData && (
+                    <div className="space-y-3">
+                      <div className="space-y-1 text-sm font-normal text-[var(--text-primary)]">
+                        <p>{progressData.booked} friends have booked a free call</p>
+                        <p>{progressData.completed} have completed it</p>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div
+                          aria-hidden="true"
+                          className="h-3 w-full overflow-hidden rounded-full bg-[#FFFFFF] dark:bg-[#1D0033]"
+                        >
+                          <div
+                            className="h-full rounded-full bg-[#4B0082] dark:bg-[#D94FB5] transition-all duration-300"
+                            style={{
+                              width: `${Math.min(
+                                100,
+                                Math.round((progressData.completed / REFERRAL_TARGET) * 100)
+                              )}%`,
+                            }}
+                          />
+                        </div>
+                        <p className="text-xs font-semibold tabular-nums text-[var(--text-muted)]">
+                          {progressData.completed} of {REFERRAL_TARGET}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
             ) : (
               <form onSubmit={handleSubmit} noValidate className="space-y-4">
@@ -454,12 +607,115 @@ export function ReferralModalProvider({ children }: { children: React.ReactNode 
                   )}
                   <button
                     type="submit"
-                    className="res-focus inline-flex w-full items-center justify-center rounded-[12px] bg-[#E8CD00] px-7 py-3.5 text-base font-semibold leading-none text-[#0F001A] shadow-[4px_4px_0_0_#0F001A] dark:shadow-none hover:-translate-y-0.5 active:translate-y-0 transition-transform duration-150 cursor-pointer min-h-[48px]"
+                    disabled={isCreatingLink}
+                    className="res-focus inline-flex w-full items-center justify-center rounded-[12px] bg-[#E8CD00] px-7 py-3.5 text-base font-semibold leading-none text-[#0F001A] shadow-[4px_4px_0_0_#0F001A] dark:shadow-none hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-75 disabled:hover:translate-y-0 disabled:cursor-not-allowed transition-transform duration-150 cursor-pointer min-h-[48px]"
                   >
-                    Get my link
+                    {isCreatingLink ? 'Making your link...' : 'Get my link'}
                   </button>
                 </div>
               </form>
+            )}
+
+            {!savedLink && (
+              <div className="rounded-[16px] bg-[var(--surface-base)] dark:bg-[#2C004D] p-5 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <h3 className="text-base font-semibold text-[var(--text-primary)]">
+                    Your referral progress
+                  </h3>
+                  {(checkedCode || progressStatus !== 'idle') && (
+                    <button
+                      type="button"
+                      disabled={progressStatus === 'loading'}
+                      onClick={() => void loadProgress(lookupCode.trim() || checkedCode)}
+                      className="res-focus rounded-[8px] bg-[#FFFFFF] dark:bg-[#1D0033] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] card-shadow hover:opacity-85 disabled:opacity-60 cursor-pointer"
+                    >
+                      {progressStatus === 'loading' ? 'Checking...' : 'Refresh'}
+                    </button>
+                  )}
+                </div>
+
+                <form onSubmit={handleLookupSubmit} noValidate className="space-y-2">
+                  <label
+                    htmlFor="ref-lookup-code"
+                    className="block text-sm font-normal text-[var(--text-muted)]"
+                  >
+                    Already have a link? Paste your code to check your progress.
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      id="ref-lookup-code"
+                      name="lookupCode"
+                      type="text"
+                      placeholder="e.g. ada-k7x2"
+                      value={lookupCode}
+                      onChange={(e) => {
+                        setLookupCode(e.target.value);
+                        if (lookupInputError) setLookupInputError(null);
+                      }}
+                      className="res-focus min-w-0 flex-1 rounded-[12px] bg-[#FFFFFF] dark:bg-[#1D0033] px-3.5 py-2.5 text-sm font-normal text-[var(--text-primary)]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={progressStatus === 'loading'}
+                      className="res-focus shrink-0 rounded-[12px] bg-[#4B0082] px-4 py-2.5 text-sm font-semibold leading-none text-[#EFEFEF] hover:bg-[#3B0066] disabled:opacity-60 transition-colors cursor-pointer min-h-[42px]"
+                    >
+                      Check
+                    </button>
+                  </div>
+                  {lookupInputError && (
+                    <p className="text-sm font-normal text-[#9C0075] dark:text-[#D94FB5]">
+                      {lookupInputError}
+                    </p>
+                  )}
+                </form>
+
+                {progressStatus === 'loading' && !progressData && (
+                  <p className="text-sm font-normal text-[var(--text-muted)]">
+                    Checking your progress...
+                  </p>
+                )}
+
+                {progressStatus === 'error' && (
+                  <p className="text-sm font-normal text-[#9C0075] dark:text-[#D94FB5]">
+                    We couldn&apos;t load your progress. Try again in a moment.
+                  </p>
+                )}
+
+                {progressStatus === 'not_found' && (
+                  <p className="text-sm font-normal leading-relaxed text-[var(--text-muted)]">
+                    We can&apos;t see your link yet. New links can take up to 10 minutes to show.
+                  </p>
+                )}
+
+                {progressStatus === 'found' && progressData && (
+                  <div className="space-y-3 pt-1">
+                    <div className="space-y-1 text-sm font-normal text-[var(--text-primary)]">
+                      <p>{progressData.booked} friends have booked a free call</p>
+                      <p>{progressData.completed} have completed it</p>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div
+                        aria-hidden="true"
+                        className="h-3 w-full overflow-hidden rounded-full bg-[#FFFFFF] dark:bg-[#1D0033]"
+                      >
+                        <div
+                          className="h-full rounded-full bg-[#4B0082] dark:bg-[#D94FB5] transition-all duration-300"
+                          style={{
+                            width: `${Math.min(
+                              100,
+                              Math.round((progressData.completed / REFERRAL_TARGET) * 100)
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                      <p className="text-xs font-semibold tabular-nums text-[var(--text-muted)]">
+                        {progressData.completed} of {REFERRAL_TARGET}
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </div>
             )}
           </div>
         </div>

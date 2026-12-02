@@ -3,6 +3,7 @@ import {
   HELP_DESK_PATH,
   HELP_DESK_REF_ENTRY_ID,
   PRIVACY_PAGE,
+  REFERRAL_PROGRESS_CSV_URL,
   REFERRER_FORM_ENTRY_IDS,
   REFERRER_FORM_URL,
   REFERRER_SHEET_GID,
@@ -187,9 +188,12 @@ export function clearPersonalLink(): void {
   }
 }
 
+const submittedReferrerCodes = new Set<string>();
+
 /**
  * Quietly submits referrer details (including referral code) to the existing Google Spreadsheet
  * via its deployed Apps Script Web App URL, or falls back to the Google Form if unset.
+ * Sends details at most once per referral code.
  */
 export function submitReferrerDetails(details: {
   firstName: string;
@@ -199,6 +203,10 @@ export function submitReferrerDetails(details: {
   link?: string;
 }): void {
   if (typeof window === 'undefined' || typeof fetch !== 'function') return;
+  const normalizedCode = details.code.trim().toLowerCase();
+  if (!normalizedCode || submittedReferrerCodes.has(normalizedCode)) return;
+  submittedReferrerCodes.add(normalizedCode);
+
   try {
     const webAppUrl = REFERRER_SHEET_WEB_APP_URL.trim();
     if (webAppUrl && !webAppUrl.startsWith('[')) {
@@ -237,6 +245,170 @@ export function submitReferrerDetails(details: {
   } catch {
     // Quietly ignore submission errors; the student still sees their link.
   }
+}
+
+export interface ReferralProgress {
+  booked: number;
+  completed: number;
+}
+
+/**
+ * Extracts the 4-character lowercase key from a referral code.
+ * Trims spaces, lowercases, and takes the last 4 characters.
+ */
+export function extractReferralProgressKey(code: string): string {
+  const normalized = code.trim().toLowerCase();
+  if (normalized.length < 4) return '';
+  return normalized.slice(-4);
+}
+
+function parseCsvLine(line: string): string[] {
+  const cells: string[] = [];
+  let current = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      cells.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+/**
+ * Fetches the published referral progress CSV and returns only the row matching
+ * the 4-character key (never exposing other referrers' rows or details).
+ */
+export async function fetchReferralProgress(code: string): Promise<ReferralProgress | null> {
+  const key = extractReferralProgressKey(code);
+  if (!key) return null;
+
+  const baseUrl = REFERRAL_PROGRESS_CSV_URL.trim();
+  const separator = baseUrl.includes('?') ? '&' : '?';
+  const requestUrl = `${baseUrl}${separator}_t=${Date.now()}`;
+
+  const response = await fetch(requestUrl, { cache: 'no-store' });
+  if (!response.ok) {
+    throw new Error(`Failed to load referral progress (${response.status})`);
+  }
+
+  const csvText = await response.text();
+  const lines = csvText
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .split('\n')
+    .filter((line) => line.trim().length > 0);
+
+  if (lines.length === 0) return null;
+
+  const headers = parseCsvLine(lines[0]).map((h) => h.toLowerCase());
+  const keyCol = headers.indexOf('key') !== -1 ? headers.indexOf('key') : 0;
+  const bookedCol = headers.indexOf('booked') !== -1 ? headers.indexOf('booked') : 1;
+  const completedCol = headers.indexOf('completed') !== -1 ? headers.indexOf('completed') : 2;
+
+  for (let i = 1; i < lines.length; i++) {
+    const row = parseCsvLine(lines[i]);
+    const rowKey = (row[keyCol] ?? '').trim().toLowerCase();
+    if (rowKey && rowKey === key) {
+      const rawBooked = Number.parseInt(row[bookedCol] ?? '0', 10);
+      const rawCompleted = Number.parseInt(row[completedCol] ?? '0', 10);
+      return {
+        booked: Number.isFinite(rawBooked) && rawBooked >= 0 ? rawBooked : 0,
+        completed: Number.isFinite(rawCompleted) && rawCompleted >= 0 ? rawCompleted : 0,
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Fetches existing 4-character keys from the published stats CSV within a 2-second timeout.
+ * Returns null if the fetch fails or times out so code creation continues smoothly.
+ */
+export async function fetchExistingReferralKeys(timeoutMs = 2000): Promise<Set<string> | null> {
+  if (typeof window === 'undefined' || typeof fetch !== 'function') return null;
+  const baseUrl = REFERRAL_PROGRESS_CSV_URL.trim();
+  if (!baseUrl || baseUrl.startsWith('[')) return null;
+
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timerId = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null;
+
+  try {
+    const separator = baseUrl.includes('?') ? '&' : '?';
+    const requestUrl = `${baseUrl}${separator}_t=${Date.now()}`;
+    const response = await fetch(requestUrl, {
+      cache: 'no-store',
+      signal: controller?.signal,
+    });
+    if (!response.ok) return null;
+
+    const csvText = await response.text();
+    const lines = csvText
+      .replace(/\r\n/g, '\n')
+      .replace(/\r/g, '\n')
+      .split('\n')
+      .filter((line) => line.trim().length > 0);
+    if (lines.length === 0) return null;
+
+    const headers = parseCsvLine(lines[0]).map((h) => h.toLowerCase());
+    const keyCol = headers.indexOf('key') !== -1 ? headers.indexOf('key') : 0;
+
+    const keys = new Set<string>();
+    for (let i = 1; i < lines.length; i++) {
+      const row = parseCsvLine(lines[i]);
+      const rowKey = (row[keyCol] ?? '').trim().toLowerCase();
+      if (rowKey) {
+        keys.add(rowKey);
+      }
+    }
+    return keys;
+  } catch {
+    return null;
+  } finally {
+    if (timerId !== null) {
+      window.clearTimeout(timerId);
+    }
+  }
+}
+
+/**
+ * Generates a referral code whose 4-character ending does not collide with the published CSV
+ * Key column (retrying up to 5 times), continuing without checking if the fetch fails or times out.
+ */
+export async function generateUniqueReferralCode(
+  firstName: string,
+  maxTries = 5
+): Promise<string> {
+  let candidate = generateReferralCode(firstName);
+  const existingKeys = await fetchExistingReferralKeys(2000);
+  if (!existingKeys) {
+    return candidate;
+  }
+
+  for (let attempt = 0; attempt < maxTries; attempt++) {
+    const key = extractReferralProgressKey(candidate);
+    if (!key || !existingKeys.has(key)) {
+      return candidate;
+    }
+    if (attempt < maxTries - 1) {
+      candidate = generateReferralCode(firstName);
+    }
+  }
+
+  return candidate;
 }
 
 /**

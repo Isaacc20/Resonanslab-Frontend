@@ -24,6 +24,10 @@ export const REFERRER_SHEET_GID = '1952159080';
 /** Apps Script Web App URL deployed on the spreadsheet above */
 export const REFERRER_SHEET_WEB_APP_URL = '[REFERRER_SHEET_WEB_APP_URL]';
 
+/** Published Google Sheets CSV with columns: Key, Booked, Completed */
+export const REFERRAL_PROGRESS_CSV_URL =
+  'https://docs.google.com/spreadsheets/d/e/2PACX-1vQ_zT0v4e0zKzduuIbv0jGTsX5RP9MA3qvDwjpp4ROW3eA_cBjvwQhKUMgzzUjE3B7x0XH3ifmktT5J/pub?gid=1808880274&single=true&output=csv';
+
 /** Google Form endpoint & entry IDs for saving referrer details (fallback if Web App URL is unset) */
 export const REFERRER_FORM_URL =
   'https://docs.google.com/forms/d/e/1FAIpQLScYkTBz-dvqsbW_8jJx-Tt3hTMWnd6Qp5s3wcvdJUu5QW_kcg/formResponse';
